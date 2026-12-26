@@ -50,7 +50,11 @@ type listenAddress struct {
 }
 
 func (addr listenAddress) IsLocal() bool {
-	return addr.host == "localhost" || addr.host == "127.0.0.1" || len(addr.sock) > 0
+	if addr.host == "localhost" || len(addr.sock) > 0 {
+		return true
+	}
+	ip := net.ParseIP(addr.host)
+	return ip != nil && ip.IsLoopback()
 }
 
 var defaultListenAddr = listenAddress{"localhost", 0, ""}
@@ -60,22 +64,26 @@ func parseListenAddress(address string) (listenAddress, error) {
 		return listenAddress{"", 0, address}, nil
 	}
 
-	parts := strings.SplitN(address, ":", 3)
-	if len(parts) == 1 {
-		parts = []string{"localhost", parts[0]}
+	var host, portStr string
+	if strings.Contains(address, ":") {
+		var err error
+		host, portStr, err = net.SplitHostPort(address)
+		if err != nil || (strings.HasPrefix(address, "[") && len(host) == 0) {
+			return defaultListenAddr, fmt.Errorf("invalid listen address: %s", address)
+		}
+	} else {
+		host = "localhost"
+		portStr = address
 	}
-	if len(parts) != 2 {
-		return defaultListenAddr, fmt.Errorf("invalid listen address: %s", address)
-	}
-	portStr := parts[len(parts)-1]
+
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port < 0 || port > 65535 {
 		return defaultListenAddr, fmt.Errorf("invalid listen port: %s", portStr)
 	}
-	if len(parts[0]) == 0 {
-		parts[0] = "localhost"
+	if len(host) == 0 {
+		host = "localhost"
 	}
-	return listenAddress{parts[0], port, ""}, nil
+	return listenAddress{host, port, ""}, nil
 }
 
 func startHttpServer(address listenAddress, actionChannel chan []*action, getHandler func(getParams) string) (net.Listener, int, error) {
@@ -103,19 +111,18 @@ func startHttpServer(address listenAddress, actionChannel chan []*action, getHan
 		}
 		os.Chmod(address.sock, 0600)
 	} else {
-		addrStr := fmt.Sprintf("%s:%d", host, port)
+		addrStr := net.JoinHostPort(host, strconv.Itoa(port))
 		listener, err = net.Listen("tcp", addrStr)
 		if err != nil {
 			return nil, port, fmt.Errorf("failed to listen on %s", addrStr)
 		}
 		if port == 0 {
 			addr := listener.Addr().String()
-			parts := strings.Split(addr, ":")
-			if len(parts) < 2 {
+			_, portStr, err := net.SplitHostPort(addr)
+			if err != nil {
 				return nil, port, fmt.Errorf("cannot extract port: %s", addr)
 			}
-			var err error
-			port, err = strconv.Atoi(parts[len(parts)-1])
+			port, err = strconv.Atoi(portStr)
 			if err != nil {
 				return nil, port, err
 			}
