@@ -219,6 +219,9 @@ Loop:
 			}
 		case 2: // Request body
 			bodyBuilder.WriteString(text)
+			if bodyBuilder.Len() >= contentLength {
+				break Loop
+			}
 		}
 	}
 
